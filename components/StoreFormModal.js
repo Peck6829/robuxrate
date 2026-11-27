@@ -23,6 +23,7 @@ export default function StoreFormModal({ store, onClose, onSaved }) {
       topup_type: f.get("topup_type"),
       rate,
       url: f.get("url"),
+      payment_info: f.get("payment_info"),
     };
     setBusy(true);
     setError("");
@@ -80,6 +81,22 @@ export default function StoreFormModal({ store, onClose, onSaved }) {
         <div>
           <label htmlFor="url" className="mb-1 block text-xs text-muted">ลิงก์ร้าน (ไม่บังคับ)</label>
           <input id="url" name="url" type="url" placeholder="https://" defaultValue={store.url ?? ""} className={inputClass} />
+        </div>
+
+        <div>
+          <label htmlFor="payment_info" className="mb-1 block text-xs text-muted">
+            ช่องทางรับเงิน (แสดงให้ลูกค้าตอนสั่งซื้อ)
+          </label>
+          <textarea
+            id="payment_info"
+            name="payment_info"
+            rows={2}
+            maxLength={255}
+            placeholder="เช่น พร้อมเพย์ 08x-xxx-xxxx ชื่อบัญชี นาย ก."
+            defaultValue={store.payment_info ?? ""}
+            className={inputClass}
+          />
+          <p className="mt-1 text-xs text-muted">ถ้าเว้นว่าง ลูกค้าจะยังกดสั่งซื้อจากร้านนี้ไม่ได้</p>
         </div>
 
         {error && <p role="alert" className="text-sm text-red-300">{error}</p>}

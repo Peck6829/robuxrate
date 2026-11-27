@@ -2,12 +2,17 @@
 
 import { useEffect } from "react";
 
-export default function Modal({ title, onClose, children, wide = false }) {
+const SIZES = { sm: "max-w-sm", lg: "max-w-lg", xl: "max-w-3xl" };
+
+// size: "sm" | "lg" | "xl"  (wide = "lg" เพื่อให้ของเดิมยังใช้ได้)
+export default function Modal({ title, onClose, children, wide = false, size }) {
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  const width = SIZES[size ?? (wide ? "lg" : "sm")];
 
   return (
     <div
@@ -20,7 +25,7 @@ export default function Modal({ title, onClose, children, wide = false }) {
         aria-label={title}
         className={
           "max-h-[90vh] w-full overflow-y-auto rounded-2xl border border-neon-purple/40 bg-surface p-6 glow-purple " +
-          (wide ? "max-w-lg" : "max-w-sm")
+          width
         }
       >
         <div className="mb-5 flex items-center justify-between">

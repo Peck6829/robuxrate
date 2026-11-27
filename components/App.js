@@ -1,8 +1,9 @@
 "use client";
 
 import Image from "next/image";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/api-client";
+import { ACTIVE_STATUSES } from "@/lib/orders";
 import Header from "./Header";
 import HeroBackground from "./HeroBackground";
 import Calculator from "./Calculator";
@@ -11,6 +12,18 @@ import StoresTable from "./StoresTable";
 import AuthModal from "./AuthModal";
 import StoreFormModal from "./StoreFormModal";
 import ReviewsModal from "./ReviewsModal";
+import BuyModal from "./BuyModal";
+import MyOrdersModal from "./MyOrdersModal";
+import ApplyStoreModal from "./ApplyStoreModal";
+import StoreDashboardModal from "./StoreDashboardModal";
+import AdminApplicationsModal from "./AdminApplicationsModal";
+
+const NO_SUMMARY = { storePending: 0, adminPending: 0 };
+const TOAST_STYLE = {
+  success: "border-neon-green/50 text-neon-green",
+  info: "border-sky-400/50 text-sky-300",
+  error: "border-red-400/50 text-red-300",
+};
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -21,6 +34,21 @@ export default function App() {
   const [authMode, setAuthMode] = useState(null); // null | "login" | "register"
   const [editing, setEditing] = useState(null); // null | {} (เพิ่มใหม่) | store (แก้ไข)
   const [reviewingId, setReviewingId] = useState(null); // id ร้านที่กำลังดูรีวิว
+  const [buyingId, setBuyingId] = useState(null); // id ร้านที่กำลังสั่งซื้อ
+  const [panel, setPanel] = useState(null); // null | "orders" | "apply" | "dashboard" | "admin"
+  const [activeOrders, setActiveOrders] = useState(0);
+  const [summary, setSummary] = useState(NO_SUMMARY);
+  const [toasts, setToasts] = useState([]);
+
+  const prevOrders = useRef(null); // Map(orderId -> status) ใช้จับว่าสถานะเปลี่ยนเมื่อไหร่
+  const roleRef = useRef(null);
+  const toastId = useRef(0);
+
+  const pushToast = useCallback((text, tone = "info") => {
+    const id = ++toastId.current;
+    setToasts((t) => [...t, { id, text, tone }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 9000);
+  }, []);
 
   const loadStores = useCallback(async () => {
     try {
@@ -40,31 +68,99 @@ export default function App() {
       .catch(() => {});
   }, [loadStores]);
 
+  useEffect(() => {
+    roleRef.current = user?.role ?? null;
+  }, [user]);
+
+  // เช็กทุก 15 วินาทีตอนล็อกอินอยู่: role ใหม่, ตัวเลขแจ้งเตือน, และสถานะออเดอร์ของฉัน
+  const checkUpdates = useCallback(async () => {
+    try {
+      const [me, orders] = await Promise.all([api("/api/auth/me"), api("/api/orders")]);
+
+      if (!me.user) return setUser(null);
+      if (roleRef.current && me.user.role !== roleRef.current) {
+        if (me.user.role === "store") pushToast("แอดมินอนุมัติแล้ว! บัญชีของคุณเป็นร้านค้าแล้ว", "success");
+        setUser(me.user);
+        loadStores();
+      }
+      setSummary(me.summary ?? NO_SUMMARY);
+
+      const prev = prevOrders.current;
+      if (prev) {
+        for (const o of orders) {
+          const was = prev.get(o.id);
+          if (!was || was === o.status) continue;
+          if (o.status === "completed")
+            pushToast(`ออเดอร์ #${o.id} จาก ${o.store_name} เติมสำเร็จแล้ว 🎉`, "success");
+          else if (o.status === "paid_verified")
+            pushToast(`ร้านยืนยันสลิปออเดอร์ #${o.id} แล้ว กำลังเติม Robux`, "info");
+          else if (o.status === "rejected")
+            pushToast(`ออเดอร์ #${o.id} ถูกร้านปฏิเสธ ดูเหตุผลในเมนูคำสั่งซื้อ`, "error");
+        }
+      }
+      prevOrders.current = new Map(orders.map((o) => [o.id, o.status]));
+      setActiveOrders(orders.filter((o) => ACTIVE_STATUSES.includes(o.status)).length);
+    } catch {
+      // เครือข่ายสะดุดชั่วคราว ลองใหม่รอบหน้า
+    }
+  }, [pushToast, loadStores]);
+
+  const userId = user?.id ?? null;
+  useEffect(() => {
+    if (!userId) return;
+    checkUpdates();
+    const t = setInterval(checkUpdates, 15000);
+    return () => clearInterval(t);
+  }, [userId, checkUpdates]);
+
   const filtered = useMemo(
     () => (type === "all" ? stores : stores.filter((s) => s.topup_type === type)),
     [stores, type]
   );
 
   const isAdmin = user?.role === "admin";
+  const isStore = user?.role === "store";
+  const canManage = isAdmin || isStore;
+  const canEdit = (s) => isAdmin || (isStore && s.mine);
 
   async function logout() {
     await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+    prevOrders.current = null;
     setUser(null);
+    setActiveOrders(0);
+    setSummary(NO_SUMMARY);
+    setPanel(null);
+    loadStores(); // รีเฟรชเพื่อซ่อนข้อมูลที่เห็นเฉพาะเจ้าของร้าน
   }
 
   async function removeStore(store) {
     if (!confirm(`ลบร้าน "${store.name}" ใช่หรือไม่?`)) return;
     try {
-      await api(`/api/stores/${store.id}`, { method: "DELETE" });
+      const r = await api(`/api/stores/${store.id}`, { method: "DELETE" });
+      if (r.hidden) pushToast("ร้านนี้มีประวัติออเดอร์ จึงซ่อนออกจากรายการแทนการลบ", "info");
       await loadStores();
     } catch (e) {
       alert(e.message);
     }
   }
 
+  const reviewing = reviewingId && stores.find((s) => s.id === reviewingId);
+  const buying = buyingId && stores.find((s) => s.id === buyingId);
+
   return (
     <>
-      <Header user={user} onLogin={() => setAuthMode("login")} onRegister={() => setAuthMode("register")} onLogout={logout} />
+      <Header
+        user={user}
+        activeOrders={activeOrders}
+        summary={summary}
+        onLogin={() => setAuthMode("login")}
+        onRegister={() => setAuthMode("register")}
+        onLogout={logout}
+        onOrders={() => setPanel("orders")}
+        onApply={() => setPanel("apply")}
+        onDashboard={() => setPanel("dashboard")}
+        onAdmin={() => setPanel("admin")}
+      />
 
       <HeroBackground />
 
@@ -96,7 +192,7 @@ export default function App() {
         <section>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <FilterTabs value={type} onChange={setType} />
-            {isAdmin && (
+            {canManage && (
               <button
                 onClick={() => setEditing({})}
                 className="rounded-lg bg-neon-green px-4 py-2 text-sm font-semibold text-black transition hover:brightness-110 glow-green"
@@ -115,10 +211,11 @@ export default function App() {
           <StoresTable
             stores={filtered}
             loading={loading}
-            isAdmin={isAdmin}
+            canEdit={canEdit}
             onEdit={setEditing}
             onDelete={removeStore}
             onReview={(s) => setReviewingId(s.id)}
+            onBuy={(s) => setBuyingId(s.id)}
           />
         </section>
       </main>
@@ -134,14 +231,15 @@ export default function App() {
           onSuccess={(u) => {
             setUser(u);
             setAuthMode(null);
+            loadStores();
           }}
         />
       )}
 
       {/* ดึงร้านจาก state ล่าสุดเสมอ เพื่อให้คะแนนเฉลี่ยในหัว modal อัปเดตหลังรีวิว */}
-      {reviewingId && stores.find((s) => s.id === reviewingId) && (
+      {reviewing && (
         <ReviewsModal
-          store={stores.find((s) => s.id === reviewingId)}
+          store={reviewing}
           user={user}
           onClose={() => setReviewingId(null)}
           onChanged={loadStores}
@@ -152,7 +250,29 @@ export default function App() {
         />
       )}
 
-      {editing && isAdmin && (
+      {buying && (
+        <BuyModal
+          store={buying}
+          user={user}
+          onClose={() => setBuyingId(null)}
+          onLogin={() => {
+            setBuyingId(null);
+            setAuthMode("login");
+          }}
+          onSubmitted={checkUpdates}
+        />
+      )}
+
+      {panel === "orders" && <MyOrdersModal onClose={() => setPanel(null)} onChanged={checkUpdates} />}
+      {panel === "apply" && <ApplyStoreModal onClose={() => setPanel(null)} onSubmitted={checkUpdates} />}
+      {panel === "dashboard" && canManage && (
+        <StoreDashboardModal isAdmin={isAdmin} onClose={() => setPanel(null)} onChanged={checkUpdates} />
+      )}
+      {panel === "admin" && isAdmin && (
+        <AdminApplicationsModal onClose={() => setPanel(null)} onChanged={checkUpdates} />
+      )}
+
+      {editing && canManage && (
         <StoreFormModal
           store={editing}
           onClose={() => setEditing(null)}
@@ -162,6 +282,19 @@ export default function App() {
           }}
         />
       )}
+
+      {/* แจ้งเตือนเมื่อสถานะออเดอร์เปลี่ยน */}
+      <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[min(92vw,360px)] flex-col gap-2">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            role="status"
+            className={"pointer-events-auto rounded-xl border bg-surface p-3 text-sm shadow-lg " + TOAST_STYLE[t.tone]}
+          >
+            {t.text}
+          </div>
+        ))}
+      </div>
     </>
   );
 }

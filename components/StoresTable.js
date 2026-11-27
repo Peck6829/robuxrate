@@ -3,12 +3,10 @@
 import { useMemo } from "react";
 import { TOPUP_TYPES } from "@/lib/types";
 
-export default function StoresTable({ stores, loading, isAdmin, onEdit, onDelete, onReview }) {
+export default function StoresTable({ stores, loading, canEdit, onEdit, onDelete, onReview, onBuy }) {
   // เรทดีที่สุด (Robux ต่อ 1 บาท) ขึ้นก่อน
   const rows = useMemo(
-    () =>
-      stores
-        .sort((a, b) => b.rate - a.rate),
+    () => [...stores].sort((a, b) => b.rate - a.rate),
     [stores]
   );
 
@@ -74,7 +72,7 @@ export default function StoresTable({ stores, loading, isAdmin, onEdit, onDelete
               </td>
               <td className="px-4 py-3">
                 <div className="flex justify-end gap-2">
-                  {s.url && (
+                  {s.url && s.topup_type !== "gift_card" && (
                     <a
                       href={s.url}
                       target="_blank"
@@ -84,7 +82,28 @@ export default function StoresTable({ stores, loading, isAdmin, onEdit, onDelete
                       ไปที่ร้าน
                     </a>
                   )}
-                  {isAdmin && (
+                  {s.topup_type === "gift_card" && s.url && !s.mine && (
+                    <a
+                      href={s.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-lg bg-neon-green px-3 py-1 text-xs font-semibold text-black transition hover:brightness-110"
+                    >
+                      ซื้อที่ร้าน ↗
+                    </a>
+                  )}
+                  {s.topup_type !== "gift_card" && s.can_buy && !s.mine && (
+                    <button
+                      onClick={() => onBuy(s)}
+                      className="rounded-lg bg-neon-green px-3 py-1 text-xs font-semibold text-black transition hover:brightness-110"
+                    >
+                      ซื้อ
+                    </button>
+                  )}
+                  {s.mine && (
+                    <span className="rounded-lg border border-neon-purple/40 px-2 py-1 text-xs text-neon-purple">ร้านของคุณ</span>
+                  )}
+                  {canEdit(s) && (
                     <>
                       <button
                         onClick={() => onEdit(s)}
